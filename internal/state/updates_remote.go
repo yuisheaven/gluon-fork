@@ -11,18 +11,22 @@ import (
 
 type RemoteAddMessageFlagsStateUpdate struct {
 	MessageIDStateFilter
-	flag string
+	flag   string
+	modSeq imap.ModSeq
 }
 
-func NewRemoteAddMessageFlagsStateUpdate(messageID imap.InternalMessageID, flag string) Update {
+// NewRemoteAddMessageFlagsStateUpdate creates an update for a flag that was added to the message by the remote. The
+// mod-sequence is the one the database assigned to the change, 0 if the database did not change.
+func NewRemoteAddMessageFlagsStateUpdate(messageID imap.InternalMessageID, flag string, modSeq imap.ModSeq) Update {
 	return &RemoteAddMessageFlagsStateUpdate{
 		MessageIDStateFilter: MessageIDStateFilter{MessageID: messageID},
 		flag:                 flag,
+		modSeq:               modSeq,
 	}
 }
 
 func (u *RemoteAddMessageFlagsStateUpdate) Apply(ctx context.Context, tx db.Transaction, s *State) error {
-	return s.PushResponder(ctx, tx, NewFetch(u.MessageID, imap.NewFlagSet(u.flag), contexts.IsUID(ctx), contexts.IsSilent(ctx), false, FetchFlagOpAdd))
+	return s.PushResponder(ctx, tx, NewFetch(u.MessageID, imap.NewFlagSet(u.flag), contexts.IsUID(ctx), contexts.IsSilent(ctx), false, FetchFlagOpAdd, u.modSeq))
 }
 
 func (u *RemoteAddMessageFlagsStateUpdate) String() string {
@@ -31,18 +35,22 @@ func (u *RemoteAddMessageFlagsStateUpdate) String() string {
 
 type RemoteRemoveMessageFlagsStateUpdate struct {
 	MessageIDStateFilter
-	flag string
+	flag   string
+	modSeq imap.ModSeq
 }
 
-func NewRemoteRemoveMessageFlagsStateUpdate(messageID imap.InternalMessageID, flag string) Update {
+// NewRemoteRemoveMessageFlagsStateUpdate creates an update for a flag that was removed from the message by the remote.
+// The mod-sequence is the one the database assigned to the change, 0 if the database did not change.
+func NewRemoteRemoveMessageFlagsStateUpdate(messageID imap.InternalMessageID, flag string, modSeq imap.ModSeq) Update {
 	return &RemoteRemoveMessageFlagsStateUpdate{
 		MessageIDStateFilter: MessageIDStateFilter{MessageID: messageID},
 		flag:                 flag,
+		modSeq:               modSeq,
 	}
 }
 
 func (u *RemoteRemoveMessageFlagsStateUpdate) Apply(ctx context.Context, tx db.Transaction, s *State) error {
-	return s.PushResponder(ctx, tx, NewFetch(u.MessageID, imap.NewFlagSet(u.flag), contexts.IsUID(ctx), contexts.IsSilent(ctx), false, FetchFlagOpRem))
+	return s.PushResponder(ctx, tx, NewFetch(u.MessageID, imap.NewFlagSet(u.flag), contexts.IsUID(ctx), contexts.IsSilent(ctx), false, FetchFlagOpRem, u.modSeq))
 }
 
 func (u *RemoteRemoveMessageFlagsStateUpdate) String() string {
