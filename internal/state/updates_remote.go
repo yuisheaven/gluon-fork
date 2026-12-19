@@ -28,7 +28,7 @@ type RemoteAddMessageFlagsStateUpdate struct {
 // mailboxes report 0.
 func NewRemoteAddMessageFlagsStateUpdate(messageID imap.InternalMessageID, flag string, modSeq imap.ModSeq, bumped db.MailboxMessageIDs) Update {
 	return &RemoteAddMessageFlagsStateUpdate{
-		SnapFilter: NewAllStateFilter(),
+		SnapFilter: NewRemoteMessageStateFilter(messageID, bumped),
 		MessageID:  messageID,
 		flag:       flag,
 		modSeqs:    newRemoteFlagModSeqs(modSeq, bumped),
@@ -55,7 +55,7 @@ type RemoteRemoveMessageFlagsStateUpdate struct {
 // mailboxes report 0.
 func NewRemoteRemoveMessageFlagsStateUpdate(messageID imap.InternalMessageID, flag string, modSeq imap.ModSeq, bumped db.MailboxMessageIDs) Update {
 	return &RemoteRemoveMessageFlagsStateUpdate{
-		SnapFilter: NewAllStateFilter(),
+		SnapFilter: NewRemoteMessageStateFilter(messageID, bumped),
 		MessageID:  messageID,
 		flag:       flag,
 		modSeqs:    newRemoteFlagModSeqs(modSeq, bumped),
