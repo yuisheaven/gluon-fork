@@ -244,3 +244,82 @@ func TestCondStoreUnchangedSinceRejectsRemovedMessage(t *testing.T) {
 		require.NotEmpty(t, filterLines(c[1].doCommand("NOOP"), "* 3 EXPUNGE"))
 	})
 }
+
+// A command that enables CONDSTORE implicitly cannot send expunges. The mod-sequences it reports for the messages, of a
+// change that was delivered before CONDSTORE was enabled, must stay below the expunge that is held back, like the
+// highest mod-sequence. A client that records a higher one skips the expunge when it resynchronizes.
+func TestCondStoreImplicitEnableDoesNotReportModSeqAboveHeldExpunge(t *testing.T) {
+	runManyToOneTestWithAuth(t, defaultServerOptions(t), []int{1, 2, 3}, func(c map[int]*testConnection, s *testSession) {
+		newQResyncMailbox(s, 3)
+
+		c[1].C("A000 SELECT mbox").OK("A000")
+		c[2].doCommand("SELECT mbox")
+
+		c[3].doEnableQResync()
+		old := c[3].doSelectState("mbox")
+		c[3].doCommand("UNSELECT")
+
+		c[2].doCommand(`STORE 3 +FLAGS (\Deleted)`)
+		c[2].doCommand("EXPUNGE")
+		c[2].doCommand(`STORE 1 +FLAGS (\Flagged)`)
+
+		time.Sleep(200 * time.Millisecond)
+
+		// Without CONDSTORE the flag change is sent, the expunge is held back.
+		untagged := c[1].doCommand("FETCH 1 (UID)")
+		require.Empty(t, filterLines(untagged, "EXPUNGE"))
+
+		// FETCH with MODSEQ enables CONDSTORE and cannot send the expunge.
+		untagged = c[1].doCommand("FETCH 1 (FLAGS MODSEQ)")
+		require.Empty(t, filterLines(untagged, "EXPUNGE"))
+
+		require.NotEmpty(t, filterLines(untagged, "MODSEQ"), "%q", untagged)
+
+		recorded := maxModSeqIn(t, untagged...)
+
+		c[1].C("A099 LOGOUT")
+		c[1].Sx(`\* BYE.*`)
+		c[1].OK("A099")
+
+		resync := c[3].doCommand("SELECT mbox " + qresyncState{uidValidity: old.uidValidity, modSeq: recorded}.params("1:3"))
+		require.NotEmpty(t, filterLines(resync, "VANISHED (EARLIER) 3"), "client recorded %v and misses the expunge: %q", recorded, resync)
+	})
+}
+
+// The same for the mod-sequence that SEARCH reports for the matching messages.
+func TestCondStoreSearchDoesNotReportModSeqAboveHeldExpunge(t *testing.T) {
+	runManyToOneTestWithAuth(t, defaultServerOptions(t), []int{1, 2, 3}, func(c map[int]*testConnection, s *testSession) {
+		newQResyncMailbox(s, 3)
+
+		c[1].C("A000 SELECT mbox").OK("A000")
+		c[2].doCommand("SELECT mbox")
+
+		c[3].doEnableQResync()
+		old := c[3].doSelectState("mbox")
+		c[3].doCommand("UNSELECT")
+
+		c[2].doCommand(`STORE 3 +FLAGS (\Deleted)`)
+		c[2].doCommand("EXPUNGE")
+		c[2].doCommand(`STORE 1 +FLAGS (\Flagged)`)
+
+		time.Sleep(200 * time.Millisecond)
+
+		// Without CONDSTORE the flag change is sent, the expunge is held back.
+		untagged := c[1].doCommand("FETCH 1 (UID)")
+		require.Empty(t, filterLines(untagged, "EXPUNGE"))
+
+		// SEARCH with MODSEQ enables CONDSTORE and cannot send the expunge.
+		untagged = c[1].doCommand("SEARCH MODSEQ 1")
+		require.Empty(t, filterLines(untagged, "EXPUNGE"))
+		require.NotEmpty(t, filterLines(untagged, "MODSEQ"), "%q", untagged)
+
+		recorded := max(maxModSeqIn(t, untagged...), findModSeq(t, searchModSeqRegexp, untagged))
+
+		c[1].C("A099 LOGOUT")
+		c[1].Sx(`\* BYE.*`)
+		c[1].OK("A099")
+
+		resync := c[3].doCommand("SELECT mbox " + qresyncState{uidValidity: old.uidValidity, modSeq: recorded}.params("1:3"))
+		require.NotEmpty(t, filterLines(resync, "VANISHED (EARLIER) 3"), "client recorded %v and misses the expunge: %q", recorded, resync)
+	})
+}
