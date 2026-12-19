@@ -3,6 +3,7 @@ package tests
 import (
 	"fmt"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -139,7 +140,10 @@ func TestCondStoreOwnUIDStoreDoesNotOvertakeQueuedUpdate(t *testing.T) {
 	})
 }
 
-// The updates of concurrent commands reach the other sessions in the order the commands were committed.
+// Stress test: concurrent commands of two sessions are all reported to a third one with increasing mod-sequences. It
+// also passes without the commit order delivery, as the race window is small. The property is covered deterministically
+// by the tests of Transaction.AfterCommit (internal/db_impl/sqlite3/after_commit_test.go) and the unit tests of
+// popResponders (internal/state/responders_test.go).
 func TestCondStoreUpdatesAreDeliveredInCommitOrder(t *testing.T) {
 	runManyToOneTestWithAuth(t, defaultServerOptions(t), []int{1, 2, 3}, func(c map[int]*testConnection, s *testSession) {
 		const messages = 40
@@ -185,8 +189,9 @@ func TestCondStoreUpdatesAreDeliveredInCommitOrder(t *testing.T) {
 	})
 }
 
-// While an expunge is held back, no change with a higher mod-sequence is reported, but the ones with a lower
-// mod-sequence are.
+// Behaviour test: while an expunge is held back, no change with a higher mod-sequence is reported, but the ones with a
+// lower mod-sequence are. The hold back itself is covered by the popResponders unit tests
+// (internal/state/responders_test.go), this test does not depend on the commit order delivery.
 func TestCondStoreHeldBackExpungeHoldsBackLaterChanges(t *testing.T) {
 	runManyToOneTestWithAuth(t, defaultServerOptions(t), []int{1, 2}, func(c map[int]*testConnection, s *testSession) {
 		newQResyncMailbox(s, 3)
@@ -262,5 +267,91 @@ func TestCondStoreUIDCommandsReportExpunges(t *testing.T) {
 		resync := c[3].doCommand("SELECT mbox " + qresyncState{uidValidity: before.uidValidity, modSeq: recorded}.params("1:3"))
 		require.Empty(t, filterLines(resync, "VANISHED"), "%q", resync)
 		require.Empty(t, filterLines(resync, "FETCH"), "%q", resync)
+	})
+}
+
+var ownChangeFlagsRegexp = regexp.MustCompile(`FLAGS \(([^)]*)\)`)
+
+// ownChangeFlags returns the sorted flags of a FETCH response without \Recent.
+func ownChangeFlags(line string) string {
+	m := ownChangeFlagsRegexp.FindStringSubmatch(line)
+	if m == nil {
+		return "<none>"
+	}
+
+	var flags []string
+
+	for _, flag := range strings.Fields(m[1]) {
+		if !strings.EqualFold(flag, `\Recent`) {
+			flags = append(flags, flag)
+		}
+	}
+
+	sort.Strings(flags)
+
+	return strings.Join(flags, " ")
+}
+
+// Two sessions change the same flag of the same message in opposite ways at the same time. The own update of the
+// session has to be applied after the queued update of the other session that was committed before it, otherwise the
+// relative flag operations leave the snapshot with flags that do not belong to the mod-sequence it reports, which a
+// CONDSTORE client caches for good.
+func TestCondStoreOwnChangeAfterConcurrentChangeOfOtherSession(t *testing.T) {
+	runManyToOneTestWithAuth(t, defaultServerOptions(t), []int{1, 2, 3}, func(c map[int]*testConnection, s *testSession) {
+		newQResyncMailbox(s, 1)
+
+		c[1].doSelectCondStore("mbox")
+		c[2].doCommand("SELECT mbox")
+
+		for i := 0; i < 30; i++ {
+			own, other := "-FLAGS", "+FLAGS"
+			if i%2 == 1 {
+				own, other = other, own
+			}
+
+			var wg sync.WaitGroup
+
+			wg.Add(1)
+
+			go func() {
+				defer wg.Done()
+
+				c[2].Cf(`B%d STORE 1 %v.SILENT (\Seen)`, i, other)
+				_, tagged := c[2].readUntilTag(fmt.Sprintf("B%d", i))
+				assert.Contains(t, tagged, "OK")
+			}()
+
+			c[1].Cf(`A%d STORE 1 %v.SILENT (\Seen)`, i, own)
+			_, tagged := c[1].readUntilTag(fmt.Sprintf("A%d", i))
+			require.Contains(t, tagged, "OK")
+
+			wg.Wait()
+
+			var session, database string
+
+			converged := false
+
+			for try := 0; try < 40; try++ {
+				time.Sleep(25 * time.Millisecond)
+
+				c[1].doCommand("NOOP")
+				c[2].doCommand("NOOP")
+
+				l1 := c[1].doCommand("FETCH 1 (FLAGS MODSEQ)")
+				c[3].doCommand("EXAMINE mbox")
+				l3 := c[3].doCommand("FETCH 1 (FLAGS MODSEQ)")
+
+				session = fmt.Sprintf("%v / %v", ownChangeFlags(l1[0]), findModSeq(t, modSeqRegexp, l1))
+				database = fmt.Sprintf("%v / %v", ownChangeFlags(l3[0]), findModSeq(t, modSeqRegexp, l3))
+
+				if session == database {
+					converged = true
+
+					break
+				}
+			}
+
+			require.True(t, converged, "iteration %v: the view of the session %q never converged to %q", i, session, database)
+		}
 	})
 }

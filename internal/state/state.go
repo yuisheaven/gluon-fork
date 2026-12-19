@@ -768,6 +768,14 @@ func (state *State) ApplyQueuedUpdates(ctx context.Context) error {
 		return nil
 	}
 
+	return state.applyQueuedUpdatesUntil(ctx, barrier)
+}
+
+// applyQueuedUpdatesUntil applies the updates in the update queue of the state in the order they were queued, up to the
+// barrier, which must have been enqueued before. The barrier is not applied. The updates are applied without the
+// properties of the current command and without the state ID, so that they are never treated as own commands. No
+// database lock must be held by the caller, as applying an update takes the write lock.
+func (state *State) applyQueuedUpdatesUntil(ctx context.Context, barrier *barrierUpdate) error {
 	ctx = withoutStateContext(contexts.WithoutCommandFlags(ctx))
 	ch := state.updatesQueue.GetChannel()
 
@@ -1118,6 +1126,17 @@ func stateDBWriteResult[T any](ctx context.Context, state *State, fn func(contex
 		except = state.StateID
 	}
 
+	// The marker is enqueued on the own queue in the moment the transaction is committed. Everything that was committed
+	// before is queued before it.
+	var (
+		marker         *barrierUpdate
+		markerEnqueued bool
+	)
+
+	if isOwnCommand {
+		marker = &barrierUpdate{}
+	}
+
 	result, err := db.ClientWriteType(ctx, state.user.GetDB(), func(ctx context.Context, tx db.Transaction) (T, error) {
 		up, val, err := fn(ctx, tx)
 		if err != nil {
@@ -1125,6 +1144,10 @@ func stateDBWriteResult[T any](ctx context.Context, state *State, fn func(contex
 		}
 
 		updates = up
+
+		if marker != nil {
+			tx.AfterCommit(func() { markerEnqueued = state.QueueUpdates(marker) })
+		}
 
 		// The other states get the updates in the order in which the transactions are committed.
 		state.user.QueueStateUpdatesAfterCommit(tx, except, up...)
@@ -1134,6 +1157,15 @@ func stateDBWriteResult[T any](ctx context.Context, state *State, fn func(contex
 	if err != nil {
 		var t T
 		return t, err
+	}
+
+	// Changes of other states and of the connector that were committed before ours are still in the queue. They have to
+	// be applied first, as the updates are relative (e.g. flag operations) and the mod-sequences they carry would
+	// otherwise be paired with a snapshot that lacks these changes.
+	if markerEnqueued {
+		if err := state.applyQueuedUpdatesUntil(ctx, marker); err != nil {
+			return result, err
+		}
 	}
 
 	// need to create a separate transaction for the state updates so that import changes get written first.

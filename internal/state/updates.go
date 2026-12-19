@@ -21,8 +21,11 @@ type Update interface {
 	String() string
 }
 
-// barrierUpdate marks a position in the update queue of a state. It does not change anything.
-type barrierUpdate struct{}
+// barrierUpdate marks a position in the update queue of a state. It does not change anything. The struct is not empty
+// on purpose: pointers to distinct zero-size values may be equal, but barriers are told apart by their address.
+type barrierUpdate struct {
+	_ byte
+}
 
 func (*barrierUpdate) Filter(*State) bool {
 	return false
