@@ -875,3 +875,53 @@ func TestCondStoreModSeqPersistsBetweenRuns(t *testing.T) {
 		require.Greater(t, findModSeq(t, modSeqRegexp, untagged), first)
 	})
 }
+
+// maxModSeqIn returns the highest MODSEQ or HIGHESTMODSEQ value in the lines, the way clients like Horde track their sync
+// point.
+func maxModSeqIn(tb testing.TB, lines ...string) uint64 {
+	tb.Helper()
+
+	var res uint64
+
+	for _, line := range lines {
+		for _, re := range []*regexp.Regexp{modSeqRegexp, highestModSeqRegexp} {
+			for _, match := range re.FindAllStringSubmatch(line, -1) {
+				value, err := strconv.ParseUint(match[1], 10, 64)
+				require.NoError(tb, err)
+
+				res = max(res, value)
+			}
+		}
+	}
+
+	return res
+}
+
+// A session whose snapshot still holds a message that was removed from the mailbox in the database must not report a
+// mod-sequence the database assigned to the message in another mailbox.
+func TestCondStoreModSeqOfMessageRemovedFromMailbox(t *testing.T) {
+	runManyToOneTestWithAuth(t, defaultServerOptions(t), []int{1, 2, 3}, func(c map[int]*testConnection, s *testSession) {
+		x := s.mailboxCreated("user", []string{"x"})
+		y := s.mailboxCreated("user", []string{"y"})
+		s.messageCreated("user", y, []byte(newCondStoreTestLiteral("0@pm.me")), time.Now())
+		m := s.messageCreated("user", x, []byte(newCondStoreTestLiteral("1@pm.me")), time.Now())
+		s.messageAdded("user", m, y)
+
+		c[1].doSelectCondStore("y")
+
+		// Another session removes the message from y and changes it in x afterwards.
+		c[2].C("B1 SELECT y").OK("B1")
+		c[2].doCommand(`UID STORE 2 +FLAGS (\Deleted)`)
+		c[2].doCommand(`EXPUNGE`)
+		c[2].C("B2 SELECT x").OK("B2")
+		c[2].doCommand(`STORE 1 +FLAGS (\Flagged)`)
+
+		time.Sleep(200 * time.Millisecond)
+
+		highest := c[3].doSelectCondStore("y")
+
+		for _, command := range []string{"FETCH 1:* (FLAGS)", "STATUS y (HIGHESTMODSEQ)", "NOOP", "STATUS y (HIGHESTMODSEQ)"} {
+			require.LessOrEqual(t, maxModSeqIn(t, c[1].doCommand(command)...), highest, command)
+		}
+	})
+}

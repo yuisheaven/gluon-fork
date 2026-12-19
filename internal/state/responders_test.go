@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/ProtonMail/gluon/db"
 	"github.com/ProtonMail/gluon/imap"
 	"github.com/ProtonMail/gluon/internal/response"
 	"github.com/stretchr/testify/require"
@@ -179,19 +180,24 @@ func TestFlagModSeqs(t *testing.T) {
 	first := imap.NewInternalMessageID()
 	second := imap.NewInternalMessageID()
 
+	const (
+		mbox1 = imap.InternalMailboxID(1)
+		mbox2 = imap.InternalMailboxID(2)
+	)
+
 	modSeqs := newFlagModSeqs()
 
-	modSeqs.addGlobal(5, []imap.InternalMessageID{first})
-	modSeqs.addGlobal(4, []imap.InternalMessageID{first, second})
-	modSeqs.addLocal(7, []imap.InternalMessageID{first})
+	modSeqs.add(5, db.MailboxMessageIDs{mbox1: {first}, mbox2: {first}})
+	modSeqs.add(4, db.MailboxMessageIDs{mbox1: {first, second}})
+	modSeqs.add(7, db.MailboxMessageIDs{mbox2: {first}})
 
-	// Global changes apply everywhere, the highest one wins.
-	require.Equal(t, imap.ModSeq(5), modSeqs.get(first, false))
-	require.Equal(t, imap.ModSeq(4), modSeqs.get(second, false))
+	// The highest mod-sequence of a mailbox wins.
+	require.Equal(t, imap.ModSeq(5), modSeqs.get(mbox1, first))
+	require.Equal(t, imap.ModSeq(4), modSeqs.get(mbox1, second))
+	require.Equal(t, imap.ModSeq(7), modSeqs.get(mbox2, first))
 
-	// Changes of the mailbox itself only apply there.
-	require.Equal(t, imap.ModSeq(7), modSeqs.get(first, true))
-	require.Equal(t, imap.ModSeq(4), modSeqs.get(second, true))
-
-	require.Zero(t, modSeqs.get(imap.NewInternalMessageID(), true))
+	// The database did not bump the message in the mailbox, or at all.
+	require.Zero(t, modSeqs.get(mbox2, second))
+	require.Zero(t, modSeqs.get(imap.InternalMailboxID(3), first))
+	require.Zero(t, modSeqs.get(mbox1, imap.NewInternalMessageID()))
 }
