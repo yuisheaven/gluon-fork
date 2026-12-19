@@ -614,6 +614,9 @@ func (m *Mailbox) UnchangedResponses(unchanged []imap.InternalMessageID, silent 
 func (m *Mailbox) snapshotFetchResponses(messageIDs []imap.InternalMessageID, silent bool) []response.Response {
 	var responses []response.Response
 
+	// As in FETCH, the mod-sequences are capped while an expunge is held back.
+	limit, capped := m.state.heldBackModSeqLimit()
+
 	for _, id := range messageIDs {
 		msg, ok := m.snap.messages.get(id)
 		if !ok {
@@ -626,7 +629,12 @@ func (m *Mailbox) snapshotFetchResponses(messageIDs []imap.InternalMessageID, si
 			items = append(items, response.ItemFlags(msg.flags))
 		}
 
-		items = append(items, response.ItemModSeq(max(msg.modSeq, 1)))
+		modSeq := msg.modSeq
+		if capped {
+			modSeq = min(modSeq, limit)
+		}
+
+		items = append(items, response.ItemModSeq(max(modSeq, 1)))
 
 		responses = append(responses, response.Fetch(msg.Seq).WithItems(items...))
 	}
