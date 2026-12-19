@@ -20,9 +20,9 @@ func TestRemoteFlagChangeWhileExistsPending(t *testing.T) {
 		m := s.messageCreated("user", mboxID, []byte(newCondStoreTestLiteral("1@pm.me")), time.Now())
 		s.messageSeen("user", m, true)
 
-		time.Sleep(200 * time.Millisecond)
+		s.flush("user")
 		s.messageCreated("user", mboxID, []byte(newCondStoreTestLiteral("2@pm.me")), time.Now())
-		time.Sleep(200 * time.Millisecond)
+		s.flush("user")
 
 		c[1].doCommand("NOOP")
 		view1 := c[1].doCommand("UID FETCH 1:* (FLAGS MODSEQ)")
@@ -48,9 +48,9 @@ func TestRemoteRemovalWhileExistsPending(t *testing.T) {
 		m := s.messageCreated("user", mboxID, []byte(newCondStoreTestLiteral("1@pm.me")), time.Now())
 		s.messageRemoved("user", m, mboxID)
 
-		time.Sleep(200 * time.Millisecond)
+		s.flush("user")
 		s.messageCreated("user", mboxID, []byte(newCondStoreTestLiteral("2@pm.me")), time.Now())
-		time.Sleep(200 * time.Millisecond)
+		s.flush("user")
 
 		c[1].doCommand("NOOP")
 		view1 := c[1].doCommand("UID FETCH 1:* (FLAGS MODSEQ)")

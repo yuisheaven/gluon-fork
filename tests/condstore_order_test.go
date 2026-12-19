@@ -49,6 +49,7 @@ func TestCondStoreOwnModSeqDoesNotOvertakeQueuedUpdate(t *testing.T) {
 			c[1].C(fmt.Sprintf("S%dA FETCH 1:* (BODY.PEEK[])", i))
 			c[1].C(fmt.Sprintf(`S%dB STORE 1 %v (\Seen)`, i, flag))
 
+			// Deliberate timing: let session 1 start the slow FETCH before session 2 writes, there is no event to wait for.
 			time.Sleep(5 * time.Millisecond)
 
 			// Meanwhile session 2 changes message 2. The responses can include other changes that are delivered with
@@ -203,8 +204,6 @@ func TestCondStoreHeldBackExpungeHoldsBackLaterChanges(t *testing.T) {
 		c[2].doCommand("EXPUNGE")
 		c[2].doCommand(`STORE 1 +FLAGS (\Flagged)`)
 
-		time.Sleep(200 * time.Millisecond)
-
 		// The expunge must not be sent in the responses to FETCH, so the later change is not sent either.
 		untagged := c[1].doCommand("FETCH 2 (UID)")
 		require.Empty(t, filterLines(untagged, "EXPUNGE"))
@@ -236,8 +235,6 @@ func TestCondStoreUIDCommandsReportExpunges(t *testing.T) {
 		c[2].doCommand("EXPUNGE")
 		c[2].doCommand(`STORE 1 +FLAGS (\Flagged)`)
 
-		time.Sleep(200 * time.Millisecond)
-
 		// UID FETCH reports the expunge and the change after it.
 		untagged := c[1].doCommand("UID FETCH 2 (UID)")
 		expunge := indexOfMatch(untagged, `^\* 3 EXPUNGE`)
@@ -250,8 +247,6 @@ func TestCondStoreUIDCommandsReportExpunges(t *testing.T) {
 		c[2].doCommand(`UID STORE 1 -FLAGS (\Flagged)`)
 		c[2].doCommand(`UID STORE 2 +FLAGS (\Deleted)`)
 		c[2].doCommand("EXPUNGE")
-
-		time.Sleep(200 * time.Millisecond)
 
 		untagged = c[1].doCommand(`UID STORE 1 +FLAGS (\Seen)`)
 		require.GreaterOrEqual(t, indexOfMatch(untagged, `^\* 2 EXPUNGE`), 0, "%q", untagged)
@@ -332,6 +327,7 @@ func TestCondStoreOwnChangeAfterConcurrentChangeOfOtherSession(t *testing.T) {
 			converged := false
 
 			for try := 0; try < 40; try++ {
+				// Poll interval: the connector echoes the changes back asynchronously, so retry until the views agree.
 				time.Sleep(25 * time.Millisecond)
 
 				c[1].doCommand("NOOP")

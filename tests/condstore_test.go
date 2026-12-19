@@ -823,9 +823,6 @@ func TestCondStoreExpungeHoldBack(t *testing.T) {
 		c[2].doCommand("EXPUNGE")
 		c[2].doCommand(`STORE 1 +FLAGS (\Flagged)`)
 
-		// Give the updates time to reach the first session.
-		time.Sleep(200 * time.Millisecond)
-
 		// The pending flag change is not sent before the expunge, as a client could otherwise record a mod-sequence that
 		// is higher than the one of the expunge.
 		c[1].C("A001 STORE 3 +FLAGS (\\Seen)")
@@ -918,8 +915,6 @@ func TestCondStoreModSeqOfMessageRemovedFromMailbox(t *testing.T) {
 		c[2].doCommand(`EXPUNGE`)
 		c[2].C("B2 SELECT x").OK("B2")
 		c[2].doCommand(`STORE 1 +FLAGS (\Flagged)`)
-
-		time.Sleep(200 * time.Millisecond)
 
 		highest := c[3].doSelectCondStore("y")
 

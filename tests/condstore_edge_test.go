@@ -24,8 +24,6 @@ func TestCondStoreRejectionReportsSnapshotState(t *testing.T) {
 		c[2].doCommand("EXPUNGE")
 		c[2].doCommand(`STORE 1 +FLAGS (\Flagged)`)
 
-		time.Sleep(200 * time.Millisecond)
-
 		c[1].C(fmt.Sprintf(`A001 STORE 1 (UNCHANGEDSINCE %v) +FLAGS (\Seen)`, old.modSeq))
 		untagged, tagged := c[1].readUntilTag("A001")
 
@@ -88,8 +86,6 @@ func TestCondStoreSilentStoreDoesNotReportStaleFlags(t *testing.T) {
 
 		flagged := findModSeq(t, modSeqRegexp, c[2].doCommand(`STORE 1 +FLAGS (\Flagged)`))
 
-		time.Sleep(200 * time.Millisecond)
-
 		c[1].C(`A001 STORE 1 +FLAGS.SILENT (\Seen)`)
 		untagged, tagged := c[1].readUntilTag("A001")
 		require.Contains(t, tagged, "OK")
@@ -134,8 +130,6 @@ func TestCondStoreEnableDoesNotSkipHeldBackExpunge(t *testing.T) {
 		c[2].doCommand(`STORE 3 +FLAGS (\Deleted)`)
 		c[2].doCommand("EXPUNGE")
 		c[2].doCommand(`STORE 1 +FLAGS (\Flagged)`)
-
-		time.Sleep(200 * time.Millisecond)
 
 		// Without CONDSTORE, the flag change is sent, the expunge is held back.
 		untagged := c[1].doCommand("FETCH 1 (UID)")
@@ -208,7 +202,6 @@ func TestQResyncVanishedFallbackIgnoresPendingAppend(t *testing.T) {
 
 		// A new message arrives, session 1 has not been told yet.
 		c[2].doAppend("mbox", newCondStoreTestLiteral("new@pm.me")).expect("OK")
-		time.Sleep(200 * time.Millisecond)
 
 		c[1].C(fmt.Sprintf("A001 UID FETCH 1:* (FLAGS) (CHANGEDSINCE %v VANISHED)", old.modSeq))
 		untagged, tagged := c[1].readUntilTag("A001")
@@ -230,8 +223,6 @@ func TestCondStoreUnchangedSinceRejectsRemovedMessage(t *testing.T) {
 		c[2].doCommand("SELECT mbox")
 		c[2].doCommand(`STORE 3 +FLAGS (\Deleted)`)
 		c[2].doCommand("EXPUNGE")
-
-		time.Sleep(200 * time.Millisecond)
 
 		// The expunge cannot be sent in the responses to STORE yet.
 		c[1].C(fmt.Sprintf(`A001 STORE 3 (UNCHANGEDSINCE %v) +FLAGS (\Seen)`, start+100))
@@ -262,8 +253,6 @@ func TestCondStoreImplicitEnableDoesNotReportModSeqAboveHeldExpunge(t *testing.T
 		c[2].doCommand(`STORE 3 +FLAGS (\Deleted)`)
 		c[2].doCommand("EXPUNGE")
 		c[2].doCommand(`STORE 1 +FLAGS (\Flagged)`)
-
-		time.Sleep(200 * time.Millisecond)
 
 		// Without CONDSTORE the flag change is sent, the expunge is held back.
 		untagged := c[1].doCommand("FETCH 1 (UID)")
@@ -301,8 +290,6 @@ func TestCondStoreSearchDoesNotReportModSeqAboveHeldExpunge(t *testing.T) {
 		c[2].doCommand(`STORE 3 +FLAGS (\Deleted)`)
 		c[2].doCommand("EXPUNGE")
 		c[2].doCommand(`STORE 1 +FLAGS (\Flagged)`)
-
-		time.Sleep(200 * time.Millisecond)
 
 		// Without CONDSTORE the flag change is sent, the expunge is held back.
 		untagged := c[1].doCommand("FETCH 1 (UID)")
