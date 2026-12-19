@@ -659,14 +659,24 @@ func (state *State) QResyncEnabled() bool {
 	return state.qresync.Load()
 }
 
-// SelectedHighestModSeq returns the highest mod-sequence of the selected mailbox that the client has been told about.
-// The second return value is false if no mailbox is selected.
+// SelectedHighestModSeq returns the highest mod-sequence of the selected mailbox that the client has been told about,
+// without the changes at and after the first expunge that is held back. The client would never learn about the expunge
+// if it resynchronized from a higher value (RFC 7162 section 3.2). The second return value is false if no mailbox is
+// selected.
 func (state *State) SelectedHighestModSeq() (imap.ModSeq, bool) {
 	if state.snap == nil {
 		return 0, false
 	}
 
-	return state.snap.highestModSeq, true
+	highest := state.snap.highestModSeq
+
+	for _, res := range state.res {
+		if exp, ok := res.(*expunge); ok && exp.modSeq > 1 {
+			highest = min(highest, exp.modSeq-1)
+		}
+	}
+
+	return highest, true
 }
 
 func (state *State) SetConnMetadataKeyValue(key string, value any) {

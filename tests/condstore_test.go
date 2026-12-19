@@ -660,7 +660,10 @@ func TestCondStoreUnchangedSince(t *testing.T) {
 
 		untagged, tagged = c.readUntilTag("A002")
 		require.Regexp(t, `^A002 OK \[MODIFIED 1:2\]`, tagged)
-		require.Len(t, untagged, 2)
+
+		// Message 3 passed the check without being changed, but its mod-sequence is reported nevertheless.
+		require.Len(t, untagged, 3)
+		require.Regexp(t, `^\* 3 FETCH \(UID 3 FLAGS \(\\Recent\) MODSEQ \(\d+\)\)$`, untagged[0])
 
 		// An UNCHANGEDSINCE of 0 never succeeds.
 		c.C(`A003 STORE 3 (UNCHANGEDSINCE 0) +FLAGS (\Seen)`)
